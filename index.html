@@ -304,6 +304,18 @@ dialog,summary,label,svg text,button,input,input::placeholder{font-family:var(--
  .cover .lookup{margin-top:6px}
 }
 @media(max-width:400px){.actions button{padding:0 9px}.actions button svg{display:none}}
+footer .totals{min-height:44px;gap:18px;letter-spacing:0;font-size:14px;color:#fffef7;line-height:1.4;font-weight:400;text-shadow:0 1px 5px #032821;white-space:nowrap}
+footer .totals span:last-of-type{letter-spacing:0}
+.totals b{font-variant-numeric:tabular-nums;color:var(--gold);font-size:16px;margin-left:4px}
+.totals i{height:13px;width:1px;background:#ffffff70}
+.totals:hover b{text-decoration:underline;text-underline-offset:4px}
+@media(max-width:720px){
+ footer{margin:0 4%;gap:10px;padding-bottom:env(safe-area-inset-bottom)}
+ footer>.film,footer>span:last-of-type,footer>svg{display:none}
+ footer .totals{gap:12px;font-size:13px}
+ .totals b{font-size:15px;margin-left:2px}
+}
+@media(max-width:360px){footer .totals{gap:8px;font-size:12px}.totals b{font-size:14px}}
 </style>
 </head>
 <body>
@@ -386,7 +398,8 @@ function home(){
  (n?btn('restart','처음부터','restart'):'')+'</div>'+
  '<div class="duration">'+icon('time')+(n===63?'선택 완료':n?n+' / 63 선택 완료':'64강 &nbsp; · &nbsp; 63번의 선택 &nbsp; · &nbsp; 약 5분')+'</div>'+
  btn('lookup',icon('code')+'코드로 결과 보기','lookup')+'</div></main>'+
- '<footer><span class="film"><b></b> 35 MM</span><div class="line"></div><span>한여름의 오후</span>'+icon('waves')+'</footer>');
+ '<footer><span class="film"><b></b> 35 MM</span><div class="line"></div>'+counterMarkup()+'<div class="line"></div><span>한여름의 오후</span>'+icon('waves')+'</footer>');
+ refreshCounts();
 }
 function start(){if(!state){state=fresh();persist()}mode=0;state.log.length===63?result():game()}
 function game(){
@@ -404,7 +417,7 @@ function win(side){
  const n=state.log.length;
  state.log.push({win:ladder(state)[n*2+side],flag:mode});
  persist();mode=0;
- if(n===62)result();else game();
+ if(n===62){result();refreshCounts(true)}else game();
 }
 function analyze(){
  const q=ladder(state),final=[...new Set(q.slice(-7).reverse())],kept=new Set(),stars=new Set(),pts=cards.map(()=>0);
@@ -609,6 +622,57 @@ function compare(){
 
 </script>
 <script>
+const statsEndpoint='https://summer-totals.driedcrumb5.chatgpt.site/counts';
+const visitorKey='summer:visitor:v1',pendingKey='summer:finish-pending:v1';
+let totals=null,statsFailed=false,statsCheck=0,visitId='',pendingFinish=false;
+function counterMarkup(){
+ if(statsFailed&&!totals)return '<button class="totals" type="button" data-do="counts">참여 현황을 불러오지 못했어요 · 다시 확인</button>';
+ const label=(n)=>Number.isSafeInteger(n)?n.toLocaleString('ko-KR')+'명':'—';
+ return '<button class="totals" type="button" data-do="counts" title="집계 기준 보기">'+
+ '<span>누적 방문자 <b>'+label(totals?.visitors)+'</b></span><i></i>'+
+ '<span>월드컵 완료자 <b>'+label(totals?.completed)+'</b></span></button>';
+}
+function countsInfo(){
+ const copy=statsFailed?'집계 서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.':totals?
+ '누적 방문자 '+totals.visitors.toLocaleString('ko-KR')+'명 · 월드컵 완료자 '+totals.completed.toLocaleString('ko-KR')+'명':'참여 현황을 불러오고 있어요.';
+ modal('참여 현황','<p>'+copy+'</p><p>같은 브라우저에서 방문과 결승 완료를 각각 한 번씩 세요. 다시 플레이하거나 결과 코드를 열어도 완료자 수는 늘지 않아요.</p>'+
+ '<p>중복 집계를 막기 위해 브라우저에 임의의 번호를 저장해요. 기기를 바꾸거나 저장 기록을 지우면 새 방문으로 집계될 수 있어요. 선택한 카드와 성향 답변은 집계 서버에 보내지 않아요.</p>'+
+ btn('refreshStats','새로고침','primary'));
+}
+async function refreshCounts(finished=false,force=false){
+ if(typeof fetch!=='function'||location.origin!=='https://shade1105.github.io'||!location.pathname.startsWith('/summer/'))return;
+ if(finished)pendingFinish=true;
+ try{
+  if(!visitId){
+   visitId=localStorage.getItem(visitorKey)||'';
+   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(visitId)){
+    visitId=crypto.randomUUID();
+    localStorage.setItem(visitorKey,visitId);
+   }
+  }
+  if(finished)localStorage.setItem(pendingKey,visitId);
+  pendingFinish=pendingFinish||localStorage.getItem(pendingKey)===visitId;
+ }catch{}
+ if(!pendingFinish&&!force&&Date.now()-statsCheck<30000)return;
+ statsCheck=Date.now();
+ const completing=pendingFinish,id=visitId;
+ try{
+  const res=await fetch(statsEndpoint,{method:id?'POST':'GET',body:id?(completing?'finish:':'visit:')+id:undefined,
+   credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',keepalive:true,signal:AbortSignal.timeout?.(9000)});
+  if(!res.ok)throw Error();
+  const {visitors,completed}=await res.json();
+  if(![visitors,completed].every(n=>Number.isSafeInteger(n)&&n>=0)||completed>visitors)throw Error();
+  if(!totals||visitors>=totals.visitors&&completed>=totals.completed)totals={visitors,completed};
+  if(completing&&id){
+   pendingFinish=false;
+   try{if(localStorage.getItem(pendingKey)===id)localStorage.removeItem(pendingKey)}catch{}
+  }
+  statsFailed=false;
+ }catch{statsFailed=true;statsCheck=0}
+ const button=$('.totals');
+ if(button)button.outerHTML=counterMarkup();
+ if(pop.open&&pop.querySelector('[data-do=refreshStats]'))countsInfo();
+}
 async function copy(value){
  try{await navigator.clipboard.writeText(value);if(pop.open&&$('[data-do=copy]'))$('[data-do=copy]').textContent='완료';else toast('복사했어요.')}
  catch{if(!pop.open)modal('링크 공유','<input id="send" readonly><p>선택된 링크를 복사하세요.</p>');$('#send').value=value;$('#send').select();if(document.execCommand('copy'))$('#send').value=value;}
@@ -645,6 +709,8 @@ function checkFriend(){
  if(page==='results'&&friend){if(preview)preview.other=friend;compare()}
 }
 function act(d,el){
+ if(d==='counts')return countsInfo();
+ if(d==='refreshStats')return refreshCounts(false,true);
  if(d==='close')return pop.close();
  if(d==='lookup')return lookup();
  if(d==='viewLink')return showCodeResult(friend);
@@ -704,6 +770,8 @@ document.addEventListener('keydown',e=>{
  if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();win(Number(e.key==='ArrowRight'))}
 });
 window.addEventListener('hashchange',()=>{checkFriend();if(page==='cover')home()});
+window.addEventListener('online',()=>refreshCounts(false,true));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&(pendingFinish||page==='cover'))refreshCounts()});
 checkFriend();home();
 
 
